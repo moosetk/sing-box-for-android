@@ -1,6 +1,5 @@
 package io.nekohasekai.sfa.compose.screen.connections
 
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -31,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,10 +43,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.formatBytes
 import io.nekohasekai.sfa.R
 import io.nekohasekai.sfa.compose.model.Connection
 import io.nekohasekai.sfa.utils.RemoteControlManager
+import io.nekohasekai.sfa.vendor.PackageQueryManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private fun Drawable.toBitmap(): Bitmap {
     if (this is BitmapDrawable) return bitmap
@@ -66,18 +69,17 @@ data class AppInfo(val icon: ImageBitmap, val label: String)
 @Composable
 private fun rememberAppInfo(packageName: String): AppInfo? {
     val context = LocalContext.current
-    return remember(packageName) {
-        try {
+    val appInfo by produceState<AppInfo?>(null, packageName) {
+        value = withContext(Dispatchers.IO) {
+            val applicationInfo = PackageQueryManager.getApplicationInfo(packageName) ?: return@withContext null
             val pm = context.packageManager
-            val appInfo = pm.getApplicationInfo(packageName, 0)
             AppInfo(
-                icon = appInfo.loadIcon(pm).toBitmap().asImageBitmap(),
-                label = appInfo.loadLabel(pm).toString(),
+                icon = applicationInfo.loadIcon(pm).toBitmap().asImageBitmap(),
+                label = applicationInfo.loadLabel(pm).toString(),
             )
-        } catch (e: PackageManager.NameNotFoundException) {
-            null
         }
     }
+    return appInfo
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -172,7 +174,7 @@ fun ConnectionItem(connection: Connection, onClick: () -> Unit, onClose: () -> U
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "↑ ${Libbox.formatBytes(connection.upload)}/s | ${Libbox.formatBytes(connection.uploadTotal)}",
+                            text = "↑ ${formatBytes(connection.upload)}/s | ${formatBytes(connection.uploadTotal)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -190,7 +192,7 @@ fun ConnectionItem(connection: Connection, onClick: () -> Unit, onClose: () -> U
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "↓ ${Libbox.formatBytes(connection.download)}/s | ${Libbox.formatBytes(connection.downloadTotal)}",
+                            text = "↓ ${formatBytes(connection.download)}/s | ${formatBytes(connection.downloadTotal)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
