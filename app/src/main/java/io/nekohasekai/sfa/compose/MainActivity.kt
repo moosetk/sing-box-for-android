@@ -115,7 +115,6 @@ import io.nekohasekai.sfa.compose.component.ServiceStatusBar
 import io.nekohasekai.sfa.compose.component.SnackbarHost
 import io.nekohasekai.sfa.compose.component.UpdateAvailableDialog
 import io.nekohasekai.sfa.compose.component.UptimeText
-import io.nekohasekai.sfa.compose.model.Connection
 import io.nekohasekai.sfa.compose.navigation.NavHost
 import io.nekohasekai.sfa.compose.navigation.NewProfileArgs
 import io.nekohasekai.sfa.compose.navigation.ProfileRoutes
@@ -125,15 +124,15 @@ import io.nekohasekai.sfa.compose.screen.configuration.ProfileImportHandler
 import io.nekohasekai.sfa.compose.screen.connections.ConnectionDetailsScreen
 import io.nekohasekai.sfa.compose.screen.connections.ConnectionsPage
 import io.nekohasekai.sfa.compose.screen.connections.ConnectionsViewModel
+import io.nekohasekai.sfa.compose.screen.connections.rememberConnectionDetails
 import io.nekohasekai.sfa.compose.screen.dashboard.DashboardViewModel
 import io.nekohasekai.sfa.compose.screen.dashboard.GroupsCard
 import io.nekohasekai.sfa.compose.screen.dashboard.groups.GroupsViewModel
 import io.nekohasekai.sfa.compose.screen.log.LogViewModel
-import io.nekohasekai.sfa.compose.screen.tools.OpenConnectStatusViewModel
-import io.nekohasekai.sfa.compose.screen.tools.OpenVPNStatusViewModel
 import io.nekohasekai.sfa.compose.screen.tools.TaildropSendManager
 import io.nekohasekai.sfa.compose.screen.tools.TailscaleSSHSharedViewModel
 import io.nekohasekai.sfa.compose.screen.tools.TailscaleStatusViewModel
+import io.nekohasekai.sfa.compose.screen.tools.VPNStatusViewModel
 import io.nekohasekai.sfa.compose.screen.usbip.USBIPStatusViewModel
 import io.nekohasekai.sfa.compose.theme.Theme
 import io.nekohasekai.sfa.compose.topbar.LocalScaffoldPadding
@@ -289,9 +288,8 @@ class MainActivity :
         }
         if (uri.scheme == "sing-box" && uri.host == "import-remote-profile") {
             try {
-                checkNotNull(parseRemoteProfileImportLink(uri.toString())).use { profile ->
-                    pendingImportProfile = Triple(profile.name, profile.host, profile.url)
-                }
+                val profile = parseRemoteProfileImportLink(uri.toString())
+                pendingImportProfile = Triple(profile.name, profile.host, profile.url)
                 showImportProfileDialog = true
             } catch (e: Exception) {
                 pendingIntentErrorMessage = e.message ?: getString(R.string.error_parse_profile_link)
@@ -861,60 +859,25 @@ class MainActivity :
         val taildropSendSessions by TaildropSendManager.sessions.collectAsState()
         val taildropFailedCount = taildropSendSessions.count { it.errorMessage != null }
 
-        val usbIPStatusViewModel: USBIPStatusViewModel? =
-            if (isToolsRoute) {
-                viewModel()
-            } else {
-                null
-            }
+        val usbIPStatusViewModel: USBIPStatusViewModel? = if (isToolsRoute) viewModel() else null
+        val vpnStatusViewModel: VPNStatusViewModel? = if (isToolsRoute) viewModel() else null
 
-        val openConnectStatusViewModel: OpenConnectStatusViewModel? =
-            if (isToolsRoute) {
-                viewModel()
-            } else {
-                null
+        if (isRemote || currentServiceStatus == Status.Started) {
+            DisposableEffect(remoteServer?.id) {
+                tailscaleStatusViewModel.subscribe()
+                onDispose { tailscaleStatusViewModel.cancel() }
             }
-
-        val openVPNStatusViewModel: OpenVPNStatusViewModel? =
-            if (isToolsRoute) {
-                viewModel()
-            } else {
-                null
-            }
-
-        val statusTargetActive = remoteServer != null || currentServiceStatus == Status.Started
-        val subscribeStatus = {
-            tailscaleStatusViewModel.subscribe()
-            usbIPStatusViewModel?.subscribe()
-            openConnectStatusViewModel?.subscribe()
-            openVPNStatusViewModel?.subscribe()
-        }
-        val cancelStatus = {
-            tailscaleStatusViewModel.cancel()
-            usbIPStatusViewModel?.cancel()
-            openConnectStatusViewModel?.cancel()
-            openVPNStatusViewModel?.cancel()
-        }
-        LaunchedEffect(remoteServer?.id) {
-            cancelStatus()
-            if (statusTargetActive) {
-                subscribeStatus()
+            DisposableEffect(remoteServer?.id, usbIPStatusViewModel, vpnStatusViewModel) {
+                usbIPStatusViewModel?.subscribe()
+                vpnStatusViewModel?.subscribe()
+                onDispose {
+                    usbIPStatusViewModel?.cancel()
+                    vpnStatusViewModel?.cancel()
+                }
             }
         }
-        LaunchedEffect(
-            statusTargetActive,
-            usbIPStatusViewModel,
-            openConnectStatusViewModel,
-            openVPNStatusViewModel,
-        ) {
-            if (statusTargetActive) {
-                subscribeStatus()
-            } else {
-                cancelStatus()
-            }
-        }
-        val showGroupsInNav = dashboardUiState.hasGroups
         val connectionsAvailable = if (isRemote) remoteConnected else currentServiceStatus == Status.Started
+        val showGroupsInNav = dashboardUiState.hasGroups
 
         val railScreens =
             buildList {
@@ -1032,8 +995,7 @@ class MainActivity :
                         tailscaleStatusViewModel = tailscaleStatusViewModel,
                         tailscaleSSHSharedViewModel = tailscaleSSHSharedViewModel,
                         usbIPStatusViewModel = usbIPStatusViewModel,
-                        openConnectStatusViewModel = openConnectStatusViewModel,
-                        openVPNStatusViewModel = openVPNStatusViewModel,
+                        vpnStatusViewModel = vpnStatusViewModel,
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (!useNavigationRail) {
@@ -1364,9 +1326,6 @@ class MainActivity :
                     }
                 },
             )
-            val groupsUiState by groupsViewModel.uiState.collectAsState()
-            val allCollapsed = groupsUiState.expandedGroups.isEmpty()
-
             ModalBottomSheet(
                 onDismissRequest = { showGroupsSheet = false },
                 sheetState = groupsSheetState,
@@ -1383,7 +1342,7 @@ class MainActivity :
                         serviceStatus = currentServiceStatus,
                         commandClient = dashboardViewModel.commandClient,
                         viewModel = groupsViewModel,
-                        listHeaderContent = {
+                        listHeaderContent = { hasGroups, allCollapsed ->
                             Row(
                                 modifier =
                                 Modifier
@@ -1398,7 +1357,7 @@ class MainActivity :
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                if (groupsUiState.groups.isNotEmpty()) {
+                                if (hasGroups) {
                                     IconButton(onClick = { groupsViewModel.toggleAllGroups() }) {
                                         Icon(
                                             imageVector = if (allCollapsed) {
@@ -1427,16 +1386,7 @@ class MainActivity :
         if (showConnectionsSheet && !useNavigationRail) {
             val connectionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val connectionsViewModel: ConnectionsViewModel = viewModel()
-            val connectionsUiState by connectionsViewModel.uiState.collectAsState()
             var selectedConnectionId by remember { mutableStateOf<String?>(null) }
-            val selectedConnection = connectionsUiState.allConnections.find { it.id == selectedConnectionId }
-            var cachedConnection by remember { mutableStateOf<Connection?>(null) }
-            if (selectedConnection != null) {
-                cachedConnection = selectedConnection
-            } else if (selectedConnectionId != null && cachedConnection?.isActive == true) {
-                cachedConnection = cachedConnection?.copy(closedAt = System.currentTimeMillis())
-            }
-            val displayConnection = if (selectedConnectionId != null) cachedConnection else null
 
             LaunchedEffect(Unit) {
                 connectionsViewModel.setVisible(true)
@@ -1462,6 +1412,7 @@ class MainActivity :
                         .fillMaxWidth()
                         .fillMaxHeight(),
                 ) {
+                    val displayConnection = selectedConnectionId?.let { rememberConnectionDetails(connectionsViewModel, it) }
                     if (displayConnection != null) {
                         BackHandler {
                             selectedConnectionId = null
