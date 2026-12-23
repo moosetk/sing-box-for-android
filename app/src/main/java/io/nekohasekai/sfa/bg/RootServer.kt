@@ -5,6 +5,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.RemoteCallbackList
 import android.os.RemoteException
@@ -54,6 +55,10 @@ class RootServer : RootService() {
     private val autoRedirectLifecycle = Any()
 
     private val binder = object : IRootService.Stub() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean = marshalBinderTransaction(flags) {
+            super.onTransact(code, data, reply, flags)
+        }
+
         override fun destroy() {
             stopSelf()
         }
@@ -271,6 +276,14 @@ class RootServer : RootService() {
                             throw IOException(e)
                         }
 
+                        override fun redirectPacketFileDescriptor(): Int = try {
+                            val packet = handler.redirectPacket
+                                ?: throw IOException("no redirect packet socket")
+                            packet.detachFd()
+                        } catch (e: RemoteException) {
+                            throw IOException(e)
+                        }
+
                         override fun routeAddressSetFileDescriptor(): Int = try {
                             val addressSet = handler.routeAddressSet
                                 ?: throw IOException("no route address set")
@@ -339,6 +352,10 @@ class RootServer : RootService() {
         private val session: BridgeSessionRef,
     ) : IBridgeSession.Stub() {
 
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean = marshalBinderTransaction(flags) {
+            super.onTransact(code, data, reply, flags)
+        }
+
         override fun getFileDescriptor(): ParcelFileDescriptor = ParcelFileDescriptor.fromFd(session.fileDescriptor())
 
         override fun getName(): String = session.name()
@@ -368,6 +385,10 @@ class RootServer : RootService() {
         private val handlerBinder: IBinder,
     ) : IAutoRedirectSession.Stub(),
         IBinder.DeathRecipient {
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean = marshalBinderTransaction(flags) {
+            super.onTransact(code, data, reply, flags)
+        }
 
         override fun binderDied() {
             Log.w("RootServer", "auto-redirect handler died, closing session")
@@ -415,7 +436,16 @@ class RootServer : RootService() {
         private val session: ShellSessionRef,
     ) : IRootShellSession.Stub() {
 
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean = marshalBinderTransaction(flags) {
+            super.onTransact(code, data, reply, flags)
+        }
+
         override fun getMasterFD(): ParcelFileDescriptor = ParcelFileDescriptor.fromFd(session.masterFD())
+
+        override fun getStderrFD(): ParcelFileDescriptor? {
+            val fd = session.stderrFD()
+            return if (fd >= 0) ParcelFileDescriptor.fromFd(fd) else null
+        }
 
         override fun resize(rows: Int, cols: Int) {
             session.resize(rows, cols)

@@ -908,8 +908,8 @@ class MainActivity :
             }
 
         val pendingRoute = pendingNavigationRoute.value
-        LaunchedEffect(pendingRoute) {
-            if (pendingRoute != null) {
+        if (pendingRoute != null && navBackStackEntry != null) {
+            LaunchedEffect(pendingRoute) {
                 navController.navigate(pendingRoute) {
                     launchSingleTop = true
                 }
